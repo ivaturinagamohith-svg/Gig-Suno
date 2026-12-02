@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Search, ShieldCheck, Users, FileText, Clock, CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
 import { ComplaintRecord, ComplaintStatus, OwnerProfile } from '../types';
-import { apiRequest } from '../services/apiClient';
+import { apiRequest, isStandaloneMode } from '../services/apiClient';
+import { buildStandaloneCsv } from '../services/localStore';
 
 interface AdminPageProps {
   owner: OwnerProfile;
@@ -216,7 +217,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
           <button className={section === 'cases' ? 'active' : ''} onClick={() => setSection('cases')}>Grievances</button>
           <button className={section === 'workers' ? 'active' : ''} onClick={() => setSection('workers')}>Workers</button>
           <button className={section === 'analytics' ? 'active' : ''} onClick={() => setSection('analytics')}>Analytics</button>
-          <a href="/api/admin/export.csv" download><Download aria-hidden="true" /> Export CSV</a>
+          {isStandaloneMode() ? (
+            <button
+              type="button"
+              onClick={() => {
+                const csv = buildStandaloneCsv();
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'gigsuno-grievances.csv';
+                link.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <Download aria-hidden="true" /> Export CSV
+            </button>
+          ) : (
+            <a href="/api/admin/export.csv" download><Download aria-hidden="true" /> Export CSV</a>
+          )}
         </nav>
 
         {section === 'cases' && (

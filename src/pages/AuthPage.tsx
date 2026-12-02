@@ -8,7 +8,8 @@ import {
   WorkerWorkType,
 } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
-import { apiRequest } from '../services/apiClient';
+import { apiRequest, isStandaloneMode } from '../services/apiClient';
+import { DEMO_OWNER_ACCOUNT, DEMO_WORKER_ACCOUNT } from '../services/localStore';
 
 type AuthMode = 'worker-login' | 'register' | 'owner-login';
 
@@ -106,7 +107,32 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
 
   const isRegister = mode === 'register';
   const isOwnerLogin = mode === 'owner-login';
+  const standalone = isStandaloneMode();
   const title = isRegister ? 'CREATE YOUR ACCOUNT' : isOwnerLogin ? 'OWNER ACCESS' : 'WELCOME BACK';
+
+  const handleQuickDemoSignIn = async () => {
+    setError('');
+    setIsSubmitting(true);
+    try {
+      if (isOwnerLogin) {
+        const response = await apiRequest<{ user: OwnerProfile }>('/api/auth/admin/login', {
+          method: 'POST',
+          body: { email: DEMO_OWNER_ACCOUNT.email, password: DEMO_OWNER_ACCOUNT.password },
+        });
+        onAuthenticated(response.user);
+      } else {
+        const response = await apiRequest<{ user: WorkerProfile }>('/api/auth/login', {
+          method: 'POST',
+          body: { identifier: DEMO_WORKER_ACCOUNT.phone, password: DEMO_WORKER_ACCOUNT.password },
+        });
+        onAuthenticated(response.user);
+      }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Demo sign-in failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <main className="auth-page">
@@ -242,10 +268,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
               {isRegister ? 'Already registered? Sign in' : 'New to GigSuno? Create worker account'}
             </button>
           )}
+          {standalone && !isRegister && (
+            <button type="button" onClick={() => { void handleQuickDemoSignIn(); }} disabled={isSubmitting}>
+              {isOwnerLogin ? 'Demo Owner Sign-In' : 'Demo Worker Sign-In'}
+            </button>
+          )}
           <button type="button" className="auth-owner-switch" onClick={() => { setError(''); setMode(isOwnerLogin ? 'worker-login' : 'owner-login'); }}>
             <UserRound aria-hidden="true" /> {isOwnerLogin ? 'Worker sign in' : 'Owner portal'}
           </button>
         </div>
+        {standalone && (
+          <p className="mt-3 text-xs font-mono text-neutral-700">
+            Static preview mode: accounts and grievances are saved in your browser storage.
+          </p>
+        )}
       </section>
     </main>
   );
