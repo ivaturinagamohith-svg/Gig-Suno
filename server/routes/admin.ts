@@ -107,7 +107,7 @@ router.patch('/grievances/:id', asyncHandler(async (req, res) => {
   if (!Object.values(input).some((value) => value !== undefined)) {
     throw new HttpError(400, 'Provide at least one field to update.');
   }
-  if (input.status && !['Received by GigSuno', 'Under Admin Review', 'Ready for External Submission'].includes(input.status)) {
+  if (input.status && !['Received by GigSuno', 'Under Admin Review', 'Additional Information Required', 'Ready for External Submission'].includes(input.status)) {
     throw new HttpError(400, 'Use the external submission, response, and worker confirmation workflows for this status.');
   }
 
@@ -118,7 +118,7 @@ router.patch('/grievances/:id', asyncHandler(async (req, res) => {
     if (!current.rowCount) throw new HttpError(404, 'Grievance not found.');
     const transitions: Record<string, string[]> = {
       'Received by GigSuno': ['Under Admin Review'],
-      'Under Admin Review': ['Ready for External Submission'],
+      'Under Admin Review': ['Ready for External Submission', 'Additional Information Required'],
       'Ready for External Submission': ['Under Admin Review'],
       'Additional Information Required': ['Under Admin Review'],
       'External Response Received': ['Under Admin Review'],
@@ -153,10 +153,15 @@ router.patch('/grievances/:id', asyncHandler(async (req, res) => {
 
     const newStatus = input.status || current.rows[0].status;
     if (input.status && input.status !== current.rows[0].status) {
+      const eventDescription = newStatus === 'Additional Information Required'
+        ? input.infoRequestNote
+          ? `Additional information requested: ${input.infoRequestNote}`
+          : 'Additional information requested during owner review.'
+        : `Grievance status updated to ${newStatus}.`;
       await client.query(
         `INSERT INTO grievance_events (id, grievance_id, event_type, description, visibility, actor_type)
          VALUES ($1, $2, $3, $4, 'worker', 'owner')`,
-        [randomUUID(), grievanceId, newStatus, `Grievance status updated to ${newStatus}.`],
+        [randomUUID(), grievanceId, newStatus, eventDescription],
       );
     }
     await writeAudit(client, req.session.identity!.id, 'grievance.updated', grievanceId, input);

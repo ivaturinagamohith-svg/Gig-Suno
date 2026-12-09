@@ -375,6 +375,9 @@ export const evidenceRouter = Router().get('/:id', asyncHandler(async (req, res)
   const evidenceId = routeParam(req.params.id);
   const identity = req.session.identity;
   if (!identity) throw new HttpError(401, 'Please sign in to access evidence.');
+  if (identity.role !== 'worker' && identity.role !== 'owner') {
+    throw new HttpError(403, 'You do not have permission to access this resource.', 'FORBIDDEN');
+  }
   const result = await pool.query(
     `SELECT e.file_name, e.file_type, e.storage_path, g.worker_id
      FROM evidence e JOIN grievances g ON g.id = e.grievance_id

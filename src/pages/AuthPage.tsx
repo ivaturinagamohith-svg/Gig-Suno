@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, ShieldCheck, UserRound, Languages } from 'lucide-react';
 import {
+  AdminDemoProfile,
   OwnerProfile,
   Platform,
   SupportedLanguage,
@@ -9,12 +10,12 @@ import {
 } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
 import { apiRequest, isStandaloneMode } from '../services/apiClient';
-import { DEMO_OWNER_ACCOUNT, DEMO_WORKER_ACCOUNT } from '../services/localStore';
+import { DEMO_WORKER_ACCOUNT } from '../services/localStore';
 
 type AuthMode = 'worker-login' | 'register' | 'owner-login';
 
 interface AuthPageProps {
-  onAuthenticated: (user: WorkerProfile | OwnerProfile) => void;
+  onAuthenticated: (user: WorkerProfile | OwnerProfile | AdminDemoProfile) => void;
 }
 
 const platforms: Platform[] = [
@@ -114,21 +115,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     setError('');
     setIsSubmitting(true);
     try {
-      if (isOwnerLogin) {
-        const response = await apiRequest<{ user: OwnerProfile }>('/api/auth/admin/login', {
-          method: 'POST',
-          body: { email: DEMO_OWNER_ACCOUNT.email, password: DEMO_OWNER_ACCOUNT.password },
-        });
-        onAuthenticated(response.user);
-      } else {
-        const response = await apiRequest<{ user: WorkerProfile }>('/api/auth/login', {
-          method: 'POST',
-          body: { identifier: DEMO_WORKER_ACCOUNT.phone, password: DEMO_WORKER_ACCOUNT.password },
-        });
-        onAuthenticated(response.user);
-      }
+      const response = await apiRequest<{ user: WorkerProfile }>('/api/auth/login', {
+        method: 'POST',
+        body: { identifier: DEMO_WORKER_ACCOUNT.phone, password: DEMO_WORKER_ACCOUNT.password },
+      });
+      onAuthenticated(response.user);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Demo sign-in failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleAdminDemoEnter = async () => {
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const response = await apiRequest<{ user: AdminDemoProfile }>('/api/auth/admin-demo/login', {
+        method: 'POST',
+        body: {},
+      });
+      onAuthenticated(response.user);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to start Admin Demo.');
     } finally {
       setIsSubmitting(false);
     }
@@ -268,18 +277,36 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
               {isRegister ? 'Already registered? Sign in' : 'New to GigSuno? Create worker account'}
             </button>
           )}
-          {standalone && !isRegister && (
+          {standalone && !isRegister && !isOwnerLogin && (
             <button type="button" onClick={() => { void handleQuickDemoSignIn(); }} disabled={isSubmitting}>
-              {isOwnerLogin ? 'Demo Owner Sign-In' : 'Demo Worker Sign-In'}
+              Demo Worker Sign-In
             </button>
           )}
           <button type="button" className="auth-owner-switch" onClick={() => { setError(''); setMode(isOwnerLogin ? 'worker-login' : 'owner-login'); }}>
             <UserRound aria-hidden="true" /> {isOwnerLogin ? 'Worker sign in' : 'Owner portal'}
           </button>
         </div>
+
+        <div className="auth-demo-access">
+          <button
+            type="button"
+            className="auth-demo-button"
+            onClick={() => { void handleAdminDemoEnter(); }}
+            disabled={isSubmitting}
+          >
+            <span>Admin Demo — Explore the Admin Dashboard</span>
+            <ArrowRight aria-hidden="true" />
+          </button>
+          <p className="auth-demo-caption">
+            Recruiter preview with fictional worker &amp; grievance records only.
+          </p>
+        </div>
+
         {standalone && (
           <p className="mt-3 text-xs font-mono text-neutral-700">
-            Static preview mode: accounts and grievances are saved in your browser storage.
+            {isOwnerLogin
+              ? 'Static GitHub Pages preview has no backend database; private Owner sign-in requires the GigSuno server. Use Admin Demo above to explore the admin dashboard.'
+              : 'Static preview mode: worker accounts and grievances are saved in your browser storage.'}
           </p>
         )}
       </section>

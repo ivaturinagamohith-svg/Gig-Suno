@@ -11,6 +11,7 @@ import { pool, migrateDatabase } from './db.js';
 import { config } from './config.js';
 import authRouter from './routes/auth.js';
 import adminRouter from './routes/admin.js';
+import adminDemoRouter from './routes/adminDemo.js';
 import { evidenceRouter, workerRouter } from './routes/worker.js';
 import { asyncHandler, HttpError, notFound } from './security.js';
 
@@ -78,6 +79,14 @@ const authLimiter = rateLimit({
   message: { error: 'Too many authentication attempts. Try again later.' },
 });
 
+const demoAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many demo session requests. Try again later.' },
+});
+
 app.get('/api/health', asyncHandler(async (_req, res) => {
   await pool.query('SELECT 1');
   res.json({ status: 'ok' });
@@ -85,10 +94,12 @@ app.get('/api/health', asyncHandler(async (_req, res) => {
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
+app.use('/api/auth/admin-demo/login', demoAuthLimiter);
 app.use('/api/auth', authRouter);
 app.use('/api/workers', workerRouter);
 app.use('/api/evidence', evidenceRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/admin-demo', adminDemoRouter);
 app.use('/api', notFound);
 
 if (config.isProduction) {

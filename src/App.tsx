@@ -61,9 +61,10 @@ export function App() {
   const activateAccount = async (account: AuthenticatedUser) => {
     setAppError('');
     setUser(account);
-    if (account.role === 'owner') {
+    if (account.role === 'owner' || account.role === 'admin_demo') {
       setWorkerProfile(null);
       setComplaints([]);
+      setIsBooting(false);
       return;
     }
 
@@ -283,7 +284,7 @@ export function App() {
     <div className="app-shell min-h-screen flex flex-col font-sans">
       {isBooting && !user ? (
         <main className="auth-loading" aria-live="polite">CONNECTING TO GIGSUNO…</main>
-      ) : user?.role === 'owner' ? (
+      ) : user?.role === 'owner' || user?.role === 'admin_demo' ? (
         <AdminPage owner={user} onLogout={() => { void handleLogout(); }} />
       ) : worker && workerProfile ? (
         <>
@@ -359,6 +360,9 @@ export function App() {
             <strong>GIGSUNO — EVERY WORKER DESERVES TO BE HEARD.</strong>
             <span>Worker grievance preparation and owner-reviewed case tracking</span>
           </div>
+          <p>
+            GigSuno is an early-stage independent product prototype demonstrating a proposed multilingual grievance-support workflow for gig workers. It is not an official grievance channel and is not currently integrated with external gig platforms. Demo records are fictional. Please do not submit real personal or sensitive information.
+          </p>
           <p>
             GigSuno helps workers prepare, organise and track grievances. Complaints must be submitted through official platform channels. GigSuno does not guarantee refunds, investigate disputes or receive live platform responses.
           </p>

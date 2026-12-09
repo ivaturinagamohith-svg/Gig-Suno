@@ -11,6 +11,11 @@
     "esModuleInterop": true,
     "sourceMap": true
   },
-  "include": ["server/**/*.ts", "src/types/index.ts"],
+  "include": [
+    "server/**/*.ts",
+    "src/types/index.ts",
+    "src/data/adminDemoData.ts",
+    "src/data/adminDemoEngine.ts"
+  ],
   "exclude": ["node_modules", "dist", "dist-server"]
 }

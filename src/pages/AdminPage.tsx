@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Search, ShieldCheck, Users, FileText, Clock, CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
-import { ComplaintRecord, ComplaintStatus, OwnerProfile } from '../types';
+import { Download, Search, ShieldCheck, Users, FileText, Clock, CheckCircle2, LogOut, RefreshCw, RotateCcw } from 'lucide-react';
+import { AdminDemoProfile, ComplaintRecord, ComplaintStatus, OwnerProfile } from '../types';
 import { apiRequest, isStandaloneMode } from '../services/apiClient';
 import { buildStandaloneCsv } from '../services/localStore';
 
 interface AdminPageProps {
-  owner: OwnerProfile;
+  owner: OwnerProfile | AdminDemoProfile;
   onLogout: () => void;
 }
 
@@ -38,7 +38,27 @@ interface CaseDetails {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+function openAttachmentPreview(event: React.MouseEvent<HTMLAnchorElement>, dataUrl?: string): void {
+  if (!dataUrl || !dataUrl.startsWith('data:')) return;
+  event.preventDefault();
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return;
+  const header = dataUrl.slice(5, commaIdx);
+  const mime = header.split(';')[0] || 'application/octet-stream';
+  const raw = dataUrl.slice(commaIdx + 1);
+  const isBase64 = header.includes(';base64');
+  const bytes = isBase64
+    ? Uint8Array.from(atob(raw), (ch) => ch.charCodeAt(0))
+    : new TextEncoder().encode(decodeURIComponent(raw));
+  const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  window.open(blobUrl, '_blank', 'noopener,noreferrer');
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+}
+
 export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
+  const isDemo = owner.role === 'admin_demo';
+  const apiBase = isDemo ? '/api/admin-demo' : '/api/admin';
+
   const [overview, setOverview] = useState<OwnerOverview | null>(null);
   const [grievances, setGrievances] = useState<ComplaintRecord[]>([]);
   const [workers, setWorkers] = useState<WorkerRow[]>([]);
@@ -52,6 +72,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
   const [note, setNote] = useState('');
   const [priority, setPriority] = useState('Medium');
   const [status, setStatus] = useState<ComplaintStatus>('Under Admin Review');
+  const [infoRequestNote, setInfoRequestNote] = useState('');
   const [submissionDate, setSubmissionDate] = useState(today());
   const [submissionMethod, setSubmissionMethod] = useState('partner app');
   const [ticketId, setTicketId] = useState('');
@@ -66,20 +87,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
   const [resolutionSummary, setResolutionSummary] = useState('');
   const [resolutionNotes, setResolutionNotes] = useState('');
 
-  const refresh = async () => {
+  const refresh = async (targetId = selectedId) => {
     setError('');
     setIsLoading(true);
     try {
       const [overviewResponse, casesResponse, workersResponse] = await Promise.all([
-        apiRequest<OwnerOverview>('/api/admin/overview'),
-        apiRequest<{ grievances: ComplaintRecord[] }>('/api/admin/grievances'),
-        apiRequest<{ workers: WorkerRow[] }>('/api/admin/workers'),
+        apiRequest<OwnerOverview>(`${apiBase}/overview`),
+        apiRequest<{ grievances: ComplaintRecord[] }>(`${apiBase}/grievances`),
+        apiRequest<{ workers: WorkerRow[] }>(`${apiBase}/workers`),
       ]);
       setOverview(overviewResponse);
       setGrievances(casesResponse.grievances);
       setWorkers(workersResponse.workers);
-      if (selectedId) {
-        const detailResponse = await apiRequest<CaseDetails>(`/api/admin/grievances/${encodeURIComponent(selectedId)}`);
+      if (targetId) {
+        const detailResponse = await apiRequest<CaseDetails>(`${apiBase}/grievances/${encodeURIComponent(targetId)}`);
         setDetails(detailResponse);
         setStatus(detailResponse.complaint.status);
         setPriority(detailResponse.priority);
@@ -93,21 +114,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [apiBase]);
 
   useEffect(() => {
     if (!selectedId) {
       setDetails(null);
       return;
     }
-    apiRequest<CaseDetails>(`/api/admin/grievances/${encodeURIComponent(selectedId)}`)
+    apiRequest<CaseDetails>(`${apiBase}/grievances/${encodeURIComponent(selectedId)}`)
       .then((response) => {
         setDetails(response);
         setStatus(response.complaint.status);
         setPriority(response.priority);
+        setInfoRequestNote('');
       })
       .catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : 'Unable to load case details.'));
-  }, [selectedId]);
+  }, [selectedId, apiBase]);
 
   const filteredCases = useMemo(() => {
     const needle = search.toLowerCase();
@@ -124,7 +146,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
   const allowedReviewStatuses = selectedComplaint?.status === 'Received by GigSuno'
     ? ['Received by GigSuno', 'Under Admin Review']
     : selectedComplaint?.status === 'Under Admin Review'
-      ? ['Under Admin Review', 'Ready for External Submission']
+      ? ['Under Admin Review', 'Additional Information Required', 'Ready for External Submission']
       : selectedComplaint?.status === 'Ready for External Submission'
         ? ['Ready for External Submission', 'Under Admin Review']
         : selectedComplaint?.status === 'Additional Information Required' || selectedComplaint?.status === 'External Response Received'
@@ -145,20 +167,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
     }
   };
 
-  const saveStatus = () => runAction(
-    `/api/admin/grievances/${encodeURIComponent(selectedId)}`,
-    'PATCH',
-    { priority, ...(status !== selectedComplaint?.status ? { status } : {}) },
-  );
+  const saveStatus = async () => {
+    await runAction(
+      `${apiBase}/grievances/${encodeURIComponent(selectedId)}`,
+      'PATCH',
+      {
+        priority,
+        ...(status !== selectedComplaint?.status ? { status } : {}),
+        ...(status === 'Additional Information Required' && infoRequestNote.trim()
+          ? { infoRequestNote: infoRequestNote.trim() }
+          : {}),
+      },
+    );
+    setInfoRequestNote('');
+  };
   const saveNote = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!note.trim()) return;
-    await runAction(`/api/admin/grievances/${encodeURIComponent(selectedId)}/notes`, 'POST', { note });
+    await runAction(`${apiBase}/grievances/${encodeURIComponent(selectedId)}/notes`, 'POST', { note });
     setNote('');
   };
   const saveSubmission = async (event: React.FormEvent) => {
     event.preventDefault();
-    await runAction(`/api/admin/grievances/${encodeURIComponent(selectedId)}/submissions`, 'POST', {
+    await runAction(`${apiBase}/grievances/${encodeURIComponent(selectedId)}/submissions`, 'POST', {
       confirmed: true,
       submissionDate,
       submissionMethod,
@@ -170,7 +201,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
   };
   const saveResponse = (event: React.FormEvent) => {
     event.preventDefault();
-    return runAction(`/api/admin/grievances/${encodeURIComponent(selectedId)}/responses`, 'POST', {
+    return runAction(`${apiBase}/grievances/${encodeURIComponent(selectedId)}/responses`, 'POST', {
       responseDate,
       summary: responseSummary,
       status: responseStatus,
@@ -178,7 +209,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
   };
   const saveResolution = (event: React.FormEvent) => {
     event.preventDefault();
-    return runAction(`/api/admin/grievances/${encodeURIComponent(selectedId)}/resolution`, 'POST', {
+    return runAction(`${apiBase}/grievances/${encodeURIComponent(selectedId)}/resolution`, 'POST', {
       outcome: resolutionOutcome,
       confirmedAmount: Number(resolutionAmount),
       responseDate,
@@ -187,22 +218,51 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
     });
   };
 
+  const handleResetDemo = async () => {
+    if (!isDemo) return;
+    setIsSaving(true);
+    setError('');
+    try {
+      await apiRequest('/api/admin-demo/reset', { method: 'POST', body: {} });
+      setSelectedId('');
+      setDetails(null);
+      await refresh('');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to reset demo data.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   return (
     <div className="admin-shell">
       <header className="admin-topbar">
-        <div className="admin-wordmark"><span>GIG</span><strong>SUNO</strong><small>OWNER PORTAL</small></div>
+        <div className="admin-wordmark"><span>GIG</span><strong>SUNO</strong><small>{isDemo ? 'ADMIN DEMO' : 'OWNER PORTAL'}</small></div>
         <div className="admin-account">
           <ShieldCheck aria-hidden="true" />
-          <span>{owner.email}</span>
+          <span>{owner.role === 'admin_demo' ? owner.label : owner.email}</span>
           <button type="button" onClick={onLogout} aria-label="Sign out"><LogOut aria-hidden="true" /> Sign out</button>
         </div>
       </header>
 
       <main className="admin-content">
         <div className="admin-heading">
-          <div><p>OWNER-ONLY OPERATIONS</p><h1>CASE CONTROL</h1></div>
-          <button type="button" onClick={() => void refresh()} disabled={isLoading}><RefreshCw aria-hidden="true" /> Refresh</button>
+          <div><p>{isDemo ? 'INTERACTIVE DEMO · FICTIONAL DATA ONLY' : 'OWNER-ONLY OPERATIONS'}</p><h1>CASE CONTROL</h1></div>
+          <div className="admin-heading-actions">
+            {isDemo && (
+              <button type="button" onClick={() => void handleResetDemo()} disabled={isLoading || isSaving}>
+                <RotateCcw aria-hidden="true" /> Reset demo
+              </button>
+            )}
+            <button type="button" onClick={() => void refresh()} disabled={isLoading}><RefreshCw aria-hidden="true" /> Refresh</button>
+          </div>
         </div>
+
+        {isDemo && (
+          <div className="admin-demo-notice" role="status">
+            You're exploring the GigSuno Admin Demo. All records and actions shown here are fictional and for demonstration purposes only.
+          </div>
+        )}
 
         {error && <div className="admin-error" role="alert">{error}</div>}
 
@@ -213,7 +273,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
           <article><span><CheckCircle2 aria-hidden="true" /> WORKER-CONFIRMED RESOLUTIONS</span><strong>{overview?.byStatus.Resolved ?? 0}</strong></article>
         </section>
 
-        <nav className="admin-tabs" aria-label="Owner portal sections">
+        <nav className="admin-tabs" aria-label={isDemo ? 'Admin demo sections' : 'Owner portal sections'}>
           <button className={section === 'cases' ? 'active' : ''} onClick={() => setSection('cases')}>Grievances</button>
           <button className={section === 'workers' ? 'active' : ''} onClick={() => setSection('workers')}>Workers</button>
           <button className={section === 'analytics' ? 'active' : ''} onClick={() => setSection('analytics')}>Analytics</button>
@@ -226,7 +286,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
                 const url = URL.createObjectURL(blob);
                 const link = document.createElement('a');
                 link.href = url;
-                link.download = 'gigsuno-grievances.csv';
+                link.download = isDemo ? 'gigsuno-admin-demo-grievances.csv' : 'gigsuno-grievances.csv';
                 link.click();
                 URL.revokeObjectURL(url);
               }}
@@ -234,7 +294,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
               <Download aria-hidden="true" /> Export CSV
             </button>
           ) : (
-            <a href="/api/admin/export.csv" download><Download aria-hidden="true" /> Export CSV</a>
+            <a href={`${apiBase}/export.csv`} download><Download aria-hidden="true" /> Export CSV</a>
           )}
         </nav>
 
@@ -267,14 +327,32 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
                     <p><b>Order / reference</b> {selectedComplaint.orderId || 'Not provided'}</p>
                     <p><b>Worker description</b></p><blockquote>{selectedComplaint.incidentDescription}</blockquote>
                     <p><b>Requested resolution</b></p><blockquote>{selectedComplaint.requestedResolution || 'Not provided'}</blockquote>
+                    {selectedComplaint.tracking?.additionalInfoRequestedText && (
+                      <>
+                        <p><b>Info requested</b></p>
+                        <blockquote>{selectedComplaint.tracking.additionalInfoRequestedText}</blockquote>
+                      </>
+                    )}
                     <p><b>English grievance letter</b></p><pre>{selectedComplaint.englishComplaint}</pre>
-                    <p><b>Evidence</b> {selectedComplaint.attachments.length ? selectedComplaint.attachments.map((file) => <a key={file.id} href={file.dataUrl} target="_blank" rel="noreferrer">{file.name}</a>) : 'No evidence attached.'}</p>
+                    <p><b>Evidence</b> {selectedComplaint.attachments.length ? selectedComplaint.attachments.map((file) => <a key={file.id} href={file.dataUrl} target="_blank" rel="noreferrer" onClick={(event) => openAttachmentPreview(event, file.dataUrl)}>{file.name}</a>) : 'No evidence attached.'}</p>
+                    {isDemo && selectedComplaint.attachments.some((file) => file.dataUrl && file.type.startsWith('image/')) && (
+                      <div className="admin-evidence-previews">
+                        {selectedComplaint.attachments
+                          .filter((file) => file.dataUrl && file.type.startsWith('image/'))
+                          .map((file) => (
+                            <img key={file.id} src={file.dataUrl} alt={`${file.name} preview`} />
+                          ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="admin-action-grid">
                     <form onSubmit={(event) => { event.preventDefault(); void saveStatus(); }}>
                       <h3>Review status</h3>
                       <label>Status<select value={status} disabled={allowedReviewStatuses.length < 2} onChange={(event) => setStatus(event.target.value as ComplaintStatus)}>{allowedReviewStatuses.map((item) => <option key={item}>{item}</option>)}</select></label>
+                      {status === 'Additional Information Required' && status !== selectedComplaint?.status && (
+                        <label>Information requested from worker<textarea value={infoRequestNote} onChange={(event) => setInfoRequestNote(event.target.value)} maxLength={2000} placeholder="Specify what proof or clarification is needed…" /></label>
+                      )}
                       <label>Priority<select value={priority} onChange={(event) => setPriority(event.target.value)}>{['Low', 'Medium', 'High', 'Urgent'].map((item) => <option key={item}>{item}</option>)}</select></label>
                       <button disabled={isSaving}>Save review</button>
                     </form>
@@ -336,20 +414,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({ owner, onLogout }) => {
 
         {section === 'workers' && (
           <section className="admin-table-wrap">
-            <h2>Worker accounts</h2>
+            <h2>{isDemo ? 'Sample worker accounts (fictional)' : 'Worker accounts'}</h2>
             <div className="admin-table-scroll"><table><thead><tr><th>Name</th><th>Mobile</th><th>Platforms</th><th>Work</th><th>Cases</th><th>Joined</th></tr></thead><tbody>
               {workers.map((worker) => <tr key={worker.id}><td>{worker.fullName}<small>{worker.email || 'No email'}</small></td><td>{worker.phone}</td><td>{worker.workPlatforms.join(', ')}</td><td>{worker.workType}</td><td>{worker.grievanceCount}</td><td>{new Date(worker.createdAt).toLocaleDateString()}</td></tr>)}
             </tbody></table></div>
           </section>
         )}
 
-        {section === 'analytics' && <AdminAnalytics />}
+        {section === 'analytics' && <AdminAnalytics apiBase={apiBase} />}
       </main>
     </div>
   );
 };
 
-const AdminAnalytics: React.FC = () => {
+const AdminAnalytics: React.FC<{ apiBase: string }> = ({ apiBase }) => {
   const [data, setData] = useState<{
     total: number;
     resolved: number;
@@ -362,10 +440,10 @@ const AdminAnalytics: React.FC = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    apiRequest<typeof data>('/api/admin/analytics')
+    apiRequest<typeof data>(`${apiBase}/analytics`)
       .then((response) => setData(response))
       .catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : 'Unable to load analytics.'));
-  }, []);
+  }, [apiBase]);
 
   if (error) return <div className="admin-error" role="alert">{error}</div>;
   if (!data) return <p className="admin-empty">Loading analytics…</p>;

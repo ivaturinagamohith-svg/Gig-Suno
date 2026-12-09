@@ -5,6 +5,7 @@ import { pool } from '../db.js';
 import { asyncHandler, HttpError, parseBody } from '../security.js';
 import { ownerLoginSchema, workerLoginSchema, workerRegistrationSchema } from '../validation.js';
 import type { AccountRole } from '../session.js';
+import { ADMIN_DEMO_IDENTITY } from '../../src/data/adminDemoData.js';
 
 const router = Router();
 const dummyPasswordHash = bcrypt.hashSync(randomBytes(32).toString('hex'), 12);
@@ -29,6 +30,18 @@ router.get('/me', asyncHandler(async (req, res) => {
   const identity = req.session.identity;
   if (!identity) {
     res.json({ user: null });
+    return;
+  }
+
+  if (identity.role === 'admin_demo') {
+    res.json({
+      user: {
+        id: identity.id,
+        role: 'admin_demo',
+        email: ADMIN_DEMO_IDENTITY.email,
+        label: ADMIN_DEMO_IDENTITY.label,
+      },
+    });
     return;
   }
 
@@ -172,6 +185,19 @@ router.post('/admin/login', asyncHandler(async (req, res) => {
   await pool.query('UPDATE admins SET last_login_at = now() WHERE id = $1', [owner.id]);
   await regenerateSession(req, owner.id, 'owner');
   res.json({ user: { id: owner.id, role: 'owner', email: owner.email } });
+}));
+
+router.post('/admin-demo/login', asyncHandler(async (req, res) => {
+  const demoId = `demo-${randomUUID()}`;
+  await regenerateSession(req, demoId, 'admin_demo');
+  res.json({
+    user: {
+      id: demoId,
+      role: 'admin_demo',
+      email: ADMIN_DEMO_IDENTITY.email,
+      label: ADMIN_DEMO_IDENTITY.label,
+    },
+  });
 }));
 
 router.post('/logout', asyncHandler(async (req, res) => {

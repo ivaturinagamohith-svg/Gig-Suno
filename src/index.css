@@ -1693,7 +1693,7 @@ textarea::placeholder {
 }
 
 .admin-account button,
-.admin-heading > button,
+.admin-heading-actions > button,
 .admin-tabs button,
 .admin-tabs a {
   display: inline-flex;
@@ -1710,7 +1710,7 @@ textarea::placeholder {
 }
 
 .admin-account button svg,
-.admin-heading > button svg,
+.admin-heading-actions > button svg,
 .admin-tabs a svg {
   width: 15px;
 }
@@ -2310,4 +2310,71 @@ textarea::placeholder {
   .admin-history p {
     grid-template-columns: 1fr;
   }
+}
+
+.auth-demo-access {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 2px solid var(--bolo-ink);
+}
+
+.auth-demo-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 3px solid var(--bolo-ink);
+  background: var(--bolo-yellow);
+  color: var(--bolo-ink);
+  box-shadow: var(--hard-shadow-sm);
+  font-size: 11px;
+  font-weight: 800;
+  text-align: left;
+}
+
+.auth-demo-button svg {
+  width: 16px;
+  flex: 0 0 16px;
+}
+
+.auth-demo-caption {
+  margin: 7px 0 0;
+  color: #555;
+  font: 500 10px/1.4 "JetBrains Mono", monospace;
+}
+
+.admin-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-demo-notice {
+  margin-bottom: 18px;
+  padding: 10px 14px;
+  border: 3px solid var(--bolo-ink);
+  background: #fffbe3;
+  color: var(--bolo-ink);
+  box-shadow: var(--hard-shadow-sm);
+  font: 700 11px/1.5 "JetBrains Mono", monospace;
+}
+
+.admin-evidence-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.admin-evidence-previews img {
+  display: block;
+  max-width: 280px;
+  width: 100%;
+  height: auto;
+  border: 2px solid var(--bolo-ink);
+  background: #fffbe3;
 }

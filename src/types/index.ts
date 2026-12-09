@@ -197,5 +197,12 @@ export interface OwnerProfile {
   email: string;
 }
 
-export type AuthenticatedUser = WorkerProfile | OwnerProfile;
+export interface AdminDemoProfile {
+  id: string;
+  role: 'admin_demo';
+  email: string;
+  label: string;
+}
+
+export type AuthenticatedUser = WorkerProfile | OwnerProfile | AdminDemoProfile;
 

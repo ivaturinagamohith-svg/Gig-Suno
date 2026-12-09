@@ -125,6 +125,7 @@ export const adminGrievanceUpdateSchema = z.object({
   category: z.string().trim().min(1).max(120).optional(),
   englishComplaint: z.string().max(50_000).optional(),
   translatedComplaint: z.string().max(50_000).optional(),
+  infoRequestNote: z.string().trim().max(2_000).optional(),
 });
 
 export const noteSchema = z.object({ note: z.string().trim().min(1).max(10_000) });

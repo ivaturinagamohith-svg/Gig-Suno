@@ -1,19 +1,37 @@
 import {
+  AdminDemoProfile,
   AttachmentCategory,
   AttachmentFile,
   AuthenticatedUser,
   ComplaintCategory,
   ComplaintRecord,
   ComplaintStatus,
-  OwnerProfile,
   Platform,
-  ResolutionType,
   SupportedLanguage,
   WorkerProfile,
   WorkerWorkType,
 } from '../types';
+import {
+  ADMIN_DEMO_IDENTITY,
+  type AdminDemoState,
+  createInitialAdminDemoState,
+} from '../data/adminDemoData';
+import {
+  addDemoExternalResponse,
+  addDemoNote,
+  addDemoResolution,
+  addDemoSubmission,
+  buildDemoCsv,
+  getDemoAnalytics,
+  getDemoGrievanceDetails,
+  getDemoOverview,
+  listDemoGrievances,
+  listDemoWorkers,
+  updateDemoGrievance,
+} from '../data/adminDemoEngine';
 
 const STORAGE_KEY = 'gigsuno_standalone_state_v1';
+const ADMIN_DEMO_STORAGE_KEY = 'gigsuno_admin_demo_state_v1';
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 
@@ -21,50 +39,16 @@ interface StoredWorker extends WorkerProfile {
   password: string;
 }
 
-interface StoredNote {
-  id: string;
-  note: string;
-  createdAt: string;
-  adminEmail: string;
-}
-
-interface StoredSubmission {
-  id: string;
-  ticketId: string | null;
-  submissionDate: string;
-  submissionMethod: string;
-  confirmationReference: string | null;
-}
-
-interface StoredExternalResponse {
-  id: string;
-  responseDate: string;
-  summary: string;
-  status: ComplaintStatus;
-}
-
-interface StoredResolution {
-  outcome: string;
-  confirmedAmount: number;
-  responseDate: string;
-  responseSummary: string;
-  workerConfirmed: boolean;
-}
-
 interface StoredGrievance {
   complaint: ComplaintRecord;
   workerId: string;
   priority: string;
-  notes: StoredNote[];
-  submissions: StoredSubmission[];
-  externalResponses: StoredExternalResponse[];
-  resolution: StoredResolution | null;
   clientCaseReference?: string;
 }
 
 interface StandaloneState {
   sessionUserId: string | null;
-  sessionRole: 'worker' | 'owner' | null;
+  sessionRole: 'worker' | 'admin_demo' | null;
   workers: StoredWorker[];
   grievances: StoredGrievance[];
   nextCaseSeq: number;
@@ -77,11 +61,11 @@ export const DEMO_WORKER_ACCOUNT = {
   password: 'DemoWorker#2026',
 };
 
-export const DEMO_OWNER_ACCOUNT: OwnerProfile & { password: string } = {
-  id: 'owner-demo-1',
-  role: 'owner',
-  email: 'owner@gigsuno.local',
-  password: 'DemoOwner#2026',
+const STANDALONE_DEMO_PROFILE: AdminDemoProfile = {
+  id: 'admin-demo-local',
+  role: 'admin_demo',
+  email: ADMIN_DEMO_IDENTITY.email,
+  label: ADMIN_DEMO_IDENTITY.label,
 };
 
 function createInitialState(): StandaloneState {
@@ -117,15 +101,19 @@ function loadState(): StandaloneState {
       saveState(initial);
       return initial;
     }
-    const parsed = JSON.parse(raw) as Partial<StandaloneState>;
+    const parsed = JSON.parse(raw) as Partial<StandaloneState> & { sessionRole?: string | null };
     if (!Array.isArray(parsed.workers) || !Array.isArray(parsed.grievances)) {
       const initial = createInitialState();
       saveState(initial);
       return initial;
     }
+    const sessionRole =
+      parsed.sessionRole === 'worker' || parsed.sessionRole === 'admin_demo'
+        ? parsed.sessionRole
+        : null;
     return {
-      sessionUserId: parsed.sessionUserId ?? null,
-      sessionRole: parsed.sessionRole ?? null,
+      sessionUserId: sessionRole ? (parsed.sessionUserId ?? null) : null,
+      sessionRole,
       workers: parsed.workers,
       grievances: parsed.grievances,
       nextCaseSeq: typeof parsed.nextCaseSeq === 'number' && parsed.nextCaseSeq >= 1 ? parsed.nextCaseSeq : 1,
@@ -138,6 +126,37 @@ function loadState(): StandaloneState {
 function saveState(state: StandaloneState): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors in restricted browser contexts.
+  }
+}
+
+function loadAdminDemoState(): AdminDemoState {
+  try {
+    const raw = window.localStorage.getItem(ADMIN_DEMO_STORAGE_KEY);
+    if (!raw) {
+      const initial = createInitialAdminDemoState('data');
+      saveAdminDemoState(initial);
+      return initial;
+    }
+    const parsed = JSON.parse(raw) as Partial<AdminDemoState>;
+    if (!Array.isArray(parsed.workers) || !Array.isArray(parsed.grievances)) {
+      const initial = createInitialAdminDemoState('data');
+      saveAdminDemoState(initial);
+      return initial;
+    }
+    return {
+      workers: parsed.workers,
+      grievances: parsed.grievances,
+    };
+  } catch {
+    return createInitialAdminDemoState('data');
+  }
+}
+
+function saveAdminDemoState(demoState: AdminDemoState): void {
+  try {
+    window.localStorage.setItem(ADMIN_DEMO_STORAGE_KEY, JSON.stringify(demoState));
   } catch {
     // Ignore storage quota errors in restricted browser contexts.
   }
@@ -176,27 +195,17 @@ function requireWorker(state: StandaloneState): StoredWorker {
   return worker;
 }
 
-function requireOwner(state: StandaloneState): OwnerProfile {
-  if (state.sessionRole !== 'owner' || state.sessionUserId !== DEMO_OWNER_ACCOUNT.id) {
-    makeError(403, 'Owner access is required.', 'FORBIDDEN');
+function requireAdminDemo(state: StandaloneState): AdminDemoProfile {
+  if (state.sessionRole !== 'admin_demo') {
+    makeError(403, 'Admin Demo session is required.', 'FORBIDDEN');
   }
-  return {
-    id: DEMO_OWNER_ACCOUNT.id,
-    role: 'owner',
-    email: DEMO_OWNER_ACCOUNT.email,
-  };
+  return STANDALONE_DEMO_PROFILE;
 }
 
 function findWorkerGrievance(state: StandaloneState, workerId: string, grievanceId: string): StoredGrievance {
   const entry = state.grievances.find(
     (item) => item.workerId === workerId && item.complaint.id === grievanceId,
   );
-  if (!entry) makeError(404, 'Grievance not found.', 'NOT_FOUND');
-  return entry;
-}
-
-function findAdminGrievance(state: StandaloneState, grievanceId: string): StoredGrievance {
-  const entry = state.grievances.find((item) => item.complaint.id === grievanceId);
   if (!entry) makeError(404, 'Grievance not found.', 'NOT_FOUND');
   return entry;
 }
@@ -275,34 +284,25 @@ export async function handleStandaloneUpload(
 
 export function buildStandaloneCsv(): string {
   const state = loadState();
-  requireOwner(state);
-  const headers = ['Case ID', 'Worker', 'Platform', 'Category', 'Status', 'Disputed Amount', 'Updated At'];
-  const escape = (val: string) => `"${val.replace(/"/g, '""')}"`;
-  const rows = state.grievances.map(({ complaint }) => [
-    complaint.id,
-    complaint.workerName,
-    complaint.platform,
-    complaint.category,
-    complaint.status,
-    complaint.disputedAmount,
-    complaint.updatedAt,
-  ].map(escape).join(','));
-  return [headers.map(escape).join(','), ...rows].join('\n');
+  requireAdminDemo(state);
+  const demoState = loadAdminDemoState();
+  return buildDemoCsv(demoState);
 }
 
 export async function handleStandaloneRequest<T>(
-  path: string,
+  rawPath: string,
   method: string,
   rawBody?: unknown,
 ): Promise<T> {
+  const [path] = rawPath.split('?');
   const normalizedMethod = method.toUpperCase();
   const state = loadState();
   const body = parseJsonBody(rawBody);
 
   // Auth routes
   if (path === '/api/auth/me' && normalizedMethod === 'GET') {
-    if (state.sessionRole === 'owner' && state.sessionUserId === DEMO_OWNER_ACCOUNT.id) {
-      return { user: { id: DEMO_OWNER_ACCOUNT.id, role: 'owner', email: DEMO_OWNER_ACCOUNT.email } satisfies AuthenticatedUser } as T;
+    if (state.sessionRole === 'admin_demo') {
+      return { user: STANDALONE_DEMO_PROFILE satisfies AuthenticatedUser } as T;
     }
     if (state.sessionRole === 'worker' && state.sessionUserId) {
       const worker = state.workers.find((item) => item.id === state.sessionUserId);
@@ -370,15 +370,19 @@ export async function handleStandaloneRequest<T>(
   }
 
   if (path === '/api/auth/admin/login' && normalizedMethod === 'POST') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const password = String(body.password || '');
-    if (email !== DEMO_OWNER_ACCOUNT.email || password !== DEMO_OWNER_ACCOUNT.password) {
-      makeError(401, 'Invalid owner credentials.');
-    }
-    state.sessionUserId = DEMO_OWNER_ACCOUNT.id;
-    state.sessionRole = 'owner';
+    makeError(
+      403,
+      'Private owner sign-in requires the GigSuno backend server and is disabled in static preview mode. Use Admin Demo to explore the admin dashboard.',
+      'OWNER_BACKEND_REQUIRED',
+    );
+  }
+
+  if (path === '/api/auth/admin-demo/login' && normalizedMethod === 'POST') {
+    state.sessionUserId = STANDALONE_DEMO_PROFILE.id;
+    state.sessionRole = 'admin_demo';
     saveState(state);
-    return { user: { id: DEMO_OWNER_ACCOUNT.id, role: 'owner', email: DEMO_OWNER_ACCOUNT.email } } as T;
+    loadAdminDemoState();
+    return { user: STANDALONE_DEMO_PROFILE } as T;
   }
 
   if (path === '/api/auth/logout' && normalizedMethod === 'POST') {
@@ -465,10 +469,6 @@ export async function handleStandaloneRequest<T>(
       complaint,
       workerId: worker.id,
       priority: 'Medium',
-      notes: [],
-      submissions: [],
-      externalResponses: [],
-      resolution: null,
       clientCaseReference: clientRef,
     });
     saveState(state);
@@ -520,9 +520,6 @@ export async function handleStandaloneRequest<T>(
       entry.complaint.resolution.confirmedByWorker = confirmed;
       if (note) entry.complaint.resolution.notes = note;
     }
-    if (entry.resolution) {
-      entry.resolution.workerConfirmed = confirmed;
-    }
     appendTimeline(
       entry.complaint,
       confirmed ? 'Resolved' : 'Under Admin Review',
@@ -552,204 +549,111 @@ export async function handleStandaloneRequest<T>(
     makeError(404, 'Evidence attachment not found.');
   }
 
-  // Admin routes
-  if (path === '/api/admin/overview' && normalizedMethod === 'GET') {
-    requireOwner(state);
-    const byStatus: Record<string, number> = {};
-    for (const item of state.grievances) {
-      byStatus[item.complaint.status] = (byStatus[item.complaint.status] || 0) + 1;
-    }
-    return {
-      totalWorkers: state.workers.length,
-      totalGrievances: state.grievances.length,
-      byStatus,
-    } as T;
+  // Real owner routes are disabled in static mode
+  if (path.startsWith('/api/admin/') || path === '/api/admin') {
+    makeError(403, 'Owner portal requires the GigSuno backend server.', 'FORBIDDEN');
   }
 
-  if (path === '/api/admin/grievances' && normalizedMethod === 'GET') {
-    requireOwner(state);
-    return { grievances: state.grievances.map((item) => item.complaint) } as T;
+  // Isolated Admin Demo routes
+  if (path === '/api/admin-demo/overview' && normalizedMethod === 'GET') {
+    requireAdminDemo(state);
+    return getDemoOverview(loadAdminDemoState()) as T;
   }
 
-  if (path === '/api/admin/workers' && normalizedMethod === 'GET') {
-    requireOwner(state);
-    return {
-      workers: state.workers.map((worker) => ({
-        id: worker.id,
-        fullName: worker.fullName,
-        phone: worker.phone,
-        email: worker.email,
-        workPlatforms: worker.workPlatforms,
-        workType: worker.workType,
-        createdAt: worker.createdAt,
-        grievanceCount: state.grievances.filter((g) => g.workerId === worker.id).length,
-      })),
-    } as T;
+  if (path === '/api/admin-demo/grievances' && normalizedMethod === 'GET') {
+    requireAdminDemo(state);
+    return listDemoGrievances(loadAdminDemoState()) as T;
   }
 
-  if (path === '/api/admin/analytics' && normalizedMethod === 'GET') {
-    requireOwner(state);
-    const total = state.grievances.length;
-    const resolved = state.grievances.filter((g) => g.complaint.status === 'Resolved').length;
-    const pending = total - resolved;
-    const monthMap = new Map<string, number>();
-    const categoryMap = new Map<string, number>();
-    for (const g of state.grievances) {
-      const month = g.complaint.createdAt.slice(0, 7);
-      monthMap.set(month, (monthMap.get(month) || 0) + 1);
-      categoryMap.set(g.complaint.category, (categoryMap.get(g.complaint.category) || 0) + 1);
-    }
-    return {
-      total,
-      resolved,
-      pending,
-      resolutionRate: total > 0 ? Math.round((resolved / total) * 100) : 0,
-      monthly: Array.from(monthMap.entries()).map(([month, count]) => ({ month, count })),
-      categories: Array.from(categoryMap.entries()).map(([category, count]) => ({ category, count })),
-      averageInternalReviewHours: null,
-    } as T;
+  if (path === '/api/admin-demo/workers' && normalizedMethod === 'GET') {
+    requireAdminDemo(state);
+    return listDemoWorkers(loadAdminDemoState()) as T;
   }
 
-  const adminDetailMatch = path.match(/^\/api\/admin\/grievances\/([^/]+)$/);
-  if (adminDetailMatch && normalizedMethod === 'GET') {
-    requireOwner(state);
-    const entry = findAdminGrievance(state, decodeURIComponent(adminDetailMatch[1]));
-    const worker = state.workers.find((w) => w.id === entry.workerId);
-    return {
-      complaint: entry.complaint,
-      priority: entry.priority,
-      worker: {
-        id: worker?.id || entry.workerId,
-        fullName: worker?.fullName || entry.complaint.workerName,
-        phone: worker?.phone || '',
-        email: worker?.email || null,
-        workPlatforms: worker?.workPlatforms || [entry.complaint.platform],
-      },
-      notes: entry.notes,
-      submissions: entry.submissions,
-      externalResponses: entry.externalResponses,
-      resolution: entry.resolution,
-    } as T;
+  if (path === '/api/admin-demo/analytics' && normalizedMethod === 'GET') {
+    requireAdminDemo(state);
+    return getDemoAnalytics(loadAdminDemoState()) as T;
   }
 
-  if (adminDetailMatch && normalizedMethod === 'PATCH') {
-    requireOwner(state);
-    const entry = findAdminGrievance(state, decodeURIComponent(adminDetailMatch[1]));
-    if (typeof body.priority === 'string') entry.priority = body.priority;
-    if (typeof body.status === 'string' && body.status !== entry.complaint.status) {
-      appendTimeline(
-        entry.complaint,
-        body.status as ComplaintStatus,
-        `Owner updated case status to ${body.status}.`,
-        false,
-      );
-    }
-    saveState(state);
-    return { grievance: entry.complaint } as T;
-  }
-
-  const adminNotesMatch = path.match(/^\/api\/admin\/grievances\/([^/]+)\/notes$/);
-  if (adminNotesMatch && normalizedMethod === 'POST') {
-    const owner = requireOwner(state);
-    const entry = findAdminGrievance(state, decodeURIComponent(adminNotesMatch[1]));
-    const note = String(body.note || '').trim();
-    if (!note) makeError(400, 'Enter an internal note.');
-    entry.notes.unshift({
-      id: `note-${Date.now()}`,
-      note,
-      createdAt: new Date().toISOString(),
-      adminEmail: owner.email,
-    });
-    saveState(state);
+  if (path === '/api/admin-demo/reset' && normalizedMethod === 'POST') {
+    requireAdminDemo(state);
+    saveAdminDemoState(createInitialAdminDemoState('data'));
     return { ok: true } as T;
   }
 
-  const adminSubMatch = path.match(/^\/api\/admin\/grievances\/([^/]+)\/submissions$/);
-  if (adminSubMatch && normalizedMethod === 'POST') {
-    requireOwner(state);
-    const entry = findAdminGrievance(state, decodeURIComponent(adminSubMatch[1]));
-    const submissionDate = String(body.submissionDate || new Date().toISOString().slice(0, 10));
-    const submissionMethod = String(body.submissionMethod || 'partner app');
-    const ticketId = body.ticketId ? String(body.ticketId) : null;
-    const confirmationReference = body.confirmationReference ? String(body.confirmationReference) : null;
-    entry.submissions.unshift({
-      id: `sub-${Date.now()}`,
-      ticketId,
-      submissionDate,
-      submissionMethod,
-      confirmationReference,
+  const demoDetailMatch = path.match(/^\/api\/admin-demo\/grievances\/([^/]+)$/);
+  if (demoDetailMatch && normalizedMethod === 'GET') {
+    requireAdminDemo(state);
+    return getDemoGrievanceDetails(loadAdminDemoState(), decodeURIComponent(demoDetailMatch[1])) as T;
+  }
+
+  if (demoDetailMatch && normalizedMethod === 'PATCH') {
+    requireAdminDemo(state);
+    const demoState = loadAdminDemoState();
+    const updated = updateDemoGrievance(demoState, decodeURIComponent(demoDetailMatch[1]), {
+      status: typeof body.status === 'string' ? (body.status as ComplaintStatus) : undefined,
+      priority: typeof body.priority === 'string' ? body.priority : undefined,
+      infoRequestNote: typeof body.infoRequestNote === 'string' ? body.infoRequestNote : undefined,
     });
-    entry.complaint.tracking = {
-      ...entry.complaint.tracking,
-      submissionDate,
-      ticketId: ticketId || entry.complaint.tracking?.ticketId,
-      platformName: entry.complaint.platform,
-    };
-    appendTimeline(
-      entry.complaint,
-      'Submitted to External Platform',
-      `External submission recorded via ${submissionMethod}${ticketId ? ` (Ref: ${ticketId})` : ''}.`,
-      false,
+    saveAdminDemoState(demoState);
+    return updated as T;
+  }
+
+  const demoNotesMatch = path.match(/^\/api\/admin-demo\/grievances\/([^/]+)\/notes$/);
+  if (demoNotesMatch && normalizedMethod === 'POST') {
+    requireAdminDemo(state);
+    const demoState = loadAdminDemoState();
+    const res = addDemoNote(
+      demoState,
+      decodeURIComponent(demoNotesMatch[1]),
+      String(body.note || ''),
     );
-    saveState(state);
-    return { ok: true } as T;
+    saveAdminDemoState(demoState);
+    return res as T;
   }
 
-  const adminRespMatch = path.match(/^\/api\/admin\/grievances\/([^/]+)\/responses$/);
-  if (adminRespMatch && normalizedMethod === 'POST') {
-    requireOwner(state);
-    const entry = findAdminGrievance(state, decodeURIComponent(adminRespMatch[1]));
-    const responseDate = String(body.responseDate || new Date().toISOString().slice(0, 10));
-    const summary = String(body.summary || '').trim();
-    const status = (body.status as ComplaintStatus) || 'External Response Received';
-    entry.externalResponses.unshift({
-      id: `resp-${Date.now()}`,
-      responseDate,
-      summary,
-      status,
+  const demoSubMatch = path.match(/^\/api\/admin-demo\/grievances\/([^/]+)\/submissions$/);
+  if (demoSubMatch && normalizedMethod === 'POST') {
+    requireAdminDemo(state);
+    const demoState = loadAdminDemoState();
+    const res = addDemoSubmission(demoState, decodeURIComponent(demoSubMatch[1]), {
+      confirmed: Boolean(body.confirmed),
+      submissionDate: String(body.submissionDate || new Date().toISOString().slice(0, 10)),
+      submissionMethod: String(body.submissionMethod || 'partner app'),
+      ticketId: typeof body.ticketId === 'string' ? body.ticketId : undefined,
+      confirmationReference: typeof body.confirmationReference === 'string' ? body.confirmationReference : undefined,
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
     });
-    entry.complaint.tracking = {
-      ...entry.complaint.tracking,
-      supportResponse: summary,
-    };
-    appendTimeline(entry.complaint, status, summary || `Status updated to ${status}.`, false);
-    saveState(state);
-    return { ok: true } as T;
+    saveAdminDemoState(demoState);
+    return res as T;
   }
 
-  const adminResMatch = path.match(/^\/api\/admin\/grievances\/([^/]+)\/resolution$/);
-  if (adminResMatch && normalizedMethod === 'POST') {
-    requireOwner(state);
-    const entry = findAdminGrievance(state, decodeURIComponent(adminResMatch[1]));
-    const outcome = (body.outcome as ResolutionType) || 'Full refund';
-    const confirmedAmount = Number(body.confirmedAmount) || 0;
-    const responseDate = String(body.responseDate || new Date().toISOString().slice(0, 10));
-    const responseSummary = String(body.responseSummary || '');
-    const notes = typeof body.notes === 'string' ? body.notes : undefined;
+  const demoRespMatch = path.match(/^\/api\/admin-demo\/grievances\/([^/]+)\/responses$/);
+  if (demoRespMatch && normalizedMethod === 'POST') {
+    requireAdminDemo(state);
+    const demoState = loadAdminDemoState();
+    const res = addDemoExternalResponse(demoState, decodeURIComponent(demoRespMatch[1]), {
+      responseDate: String(body.responseDate || new Date().toISOString().slice(0, 10)),
+      summary: String(body.summary || ''),
+      status: (body.status as ComplaintStatus) || 'External Response Received',
+    });
+    saveAdminDemoState(demoState);
+    return res as T;
+  }
 
-    entry.resolution = {
-      outcome,
-      confirmedAmount,
-      responseDate,
-      responseSummary,
-      workerConfirmed: false,
-    };
-    entry.complaint.resolution = {
-      type: outcome,
-      recoveredAmount: confirmedAmount,
-      recoveredAmountDisplay: `₹${confirmedAmount}`,
-      resolutionDate: responseDate,
-      notes,
-      confirmedByWorker: false,
-    };
-    appendTimeline(
-      entry.complaint,
-      'External Response Received',
-      `Recorded outcome (${outcome}, ₹${confirmedAmount}). Awaiting worker confirmation.`,
-      false,
-    );
-    saveState(state);
-    return { ok: true } as T;
+  const demoResMatch = path.match(/^\/api\/admin-demo\/grievances\/([^/]+)\/resolution$/);
+  if (demoResMatch && normalizedMethod === 'POST') {
+    requireAdminDemo(state);
+    const demoState = loadAdminDemoState();
+    const res = addDemoResolution(demoState, decodeURIComponent(demoResMatch[1]), {
+      outcome: (body.outcome as 'Full refund' | 'Partial refund' | 'Payment correction' | 'Other resolution') || 'Full refund',
+      confirmedAmount: Number(body.confirmedAmount) || 0,
+      responseDate: String(body.responseDate || new Date().toISOString().slice(0, 10)),
+      responseSummary: String(body.responseSummary || ''),
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
+    });
+    saveAdminDemoState(demoState);
+    return res as T;
   }
 
   makeError(404, `Endpoint not supported in browser-storage mode: ${normalizedMethod} ${path}`);

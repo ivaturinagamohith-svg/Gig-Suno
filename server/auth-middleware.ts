@@ -18,3 +18,4 @@ export function requireRole(role: AccountRole) {
 
 export const requireWorker = requireRole('worker');
 export const requireOwner = requireRole('owner');
+export const requireAdminDemo = requireRole('admin_demo');
