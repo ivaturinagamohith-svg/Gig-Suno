@@ -1103,10 +1103,36 @@ textarea::placeholder {
   box-shadow: var(--hard-shadow-sm) !important;
 }
 
+.dashboard-page [class*="bg-navy-950"] p {
+  color: var(--bolo-white);
+}
+
+.dashboard-page [class*="bg-navy-950"] p:last-child {
+  color: #d3d3d3;
+}
+
+.dashboard-page button[class*="bg-saffron-500/15"] {
+  border: 3px solid var(--bolo-ink) !important;
+  border-radius: 0 !important;
+  background: var(--bolo-ink) !important;
+  color: var(--bolo-yellow) !important;
+  box-shadow: var(--hard-shadow-sm) !important;
+}
+
 .scenario-card *,
 .dashboard-case-card *,
 .tracking-case-card * {
   color: var(--bolo-ink);
+}
+
+.tracking-case-card button.bg-black,
+.tracking-case-card button.bg-black * {
+  color: var(--bolo-yellow);
+}
+
+.tracking-case-card button[class*="bg-navy-800"],
+.tracking-case-card button[class*="bg-navy-800"] * {
+  color: var(--bolo-white);
 }
 
 .scenario-card > div > div:first-child > span:first-child,

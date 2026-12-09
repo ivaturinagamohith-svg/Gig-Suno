@@ -449,8 +449,12 @@ export async function handleStandaloneRequest<T>(
       workerArgument: String(body.workerArgument || ''),
       requestedResolution: String(body.requestedResolution || ''),
       language: (body.preferredLanguage as SupportedLanguage) || worker.preferredLanguages[0] || 'te',
-      englishComplaint: String(body.englishComplaint || ''),
-      nativeLanguageComplaint: String(body.translatedComplaint || ''),
+      englishComplaint: clientRef
+        ? String(body.englishComplaint || '').split(clientRef).join(id)
+        : String(body.englishComplaint || ''),
+      nativeLanguageComplaint: clientRef
+        ? String(body.translatedComplaint || '').split(clientRef).join(id)
+        : String(body.translatedComplaint || ''),
       status: 'Draft',
       attachments: [],
       createdAt: now,

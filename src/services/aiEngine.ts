@@ -168,9 +168,27 @@ export class AIEngine {
       }
     }
 
+    // 5. Detect Date (evaluate before Order ID so YYYY-MM-DD dates are not misread as order IDs)
+    if (lower.includes('today') || lower.includes('ఈరోజు') || lower.includes('आज') || lower.includes('இன்று')) {
+      const d = new Date();
+      result.date = d.toISOString().split('T')[0];
+    } else if (lower.includes('yesterday') || lower.includes('నిన్న') || lower.includes('कल') || lower.includes('நேற்று')) {
+      const d = new Date();
+      d.setDate(d.getDate() - 1);
+      result.date = d.toISOString().split('T')[0];
+    } else {
+      // Check for YYYY-MM-DD or DD/MM/YYYY
+      const dateRegex = /\b(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/;
+      const dm = text.match(dateRegex);
+      if (dm) {
+        result.date = dm[1];
+      }
+    }
+
     // 3. Detect Order ID (e.g. DEMO-ORDER-1042, #1042, ORD-1234, UB-8921)
-    const orderIdRegex = /(?:order|trip|booking|ఆర్డర్|ऑर्डर|ட்ரிப்)?\s*#?([A-Za-z0-9]{3,6}-[A-Za-z0-9-]+|\b[0-9]{4,10}\b)/i;
-    const orderMatch = text.match(orderIdRegex);
+    const textWithoutDate = result.date ? text.replace(result.date, ' ') : text;
+    const orderIdRegex = /(?:order|trip|booking|ఆర్డర్|ऑर्डर|ட்ரிப்)?\s*#?([A-Za-z]{2,6}-[A-Za-z0-9-]+|\b[0-9]{5,10}\b)/i;
+    const orderMatch = textWithoutDate.match(orderIdRegex);
     if (orderMatch && orderMatch[1]) {
       result.orderId = orderMatch[1].trim();
     }
@@ -188,23 +206,6 @@ export class AIEngine {
       result.category = 'Account Block / Suspension';
     } else {
       result.category = 'Payment Deduction';
-    }
-
-    // 5. Detect Date
-    if (lower.includes('today') || lower.includes('ఈరోజు') || lower.includes('आज') || lower.includes('இன்று')) {
-      const d = new Date();
-      result.date = d.toISOString().split('T')[0];
-    } else if (lower.includes('yesterday') || lower.includes('నిన్న') || lower.includes('कल') || lower.includes('நேற்று')) {
-      const d = new Date();
-      d.setDate(d.getDate() - 1);
-      result.date = d.toISOString().split('T')[0];
-    } else {
-      // Check for YYYY-MM-DD or DD/MM/YYYY
-      const dateRegex = /\b(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/;
-      const dm = text.match(dateRegex);
-      if (dm) {
-        result.date = dm[1];
-      }
     }
 
     return result;
@@ -376,7 +377,7 @@ Supporting documents and screenshots have been preserved and attached for refere
 Respectfully submitted,
 ${worker.name}
 ${worker.role}, ${platform}
-Generated via GigSuno AI Grievance Assistant`;
+Prepared via GigSuno Worker Grievance Support`;
 
     // 2. Native Language Grievance Statement
     let native = '';

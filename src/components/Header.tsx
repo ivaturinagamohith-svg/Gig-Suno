@@ -86,7 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
 
-            {/* Reset Demo Button */}
+            {/* Sign Out Button */}
             <button
               type="button"
               onClick={onLogout}

@@ -265,6 +265,7 @@ export function App() {
       setWorkerProfile(null);
       setComplaints([]);
       setSelectedComplaint(null);
+      setToasts([]);
       setActiveTab('dashboard');
       clientCaseIds.current.clear();
       uploadedFiles.current.clear();
